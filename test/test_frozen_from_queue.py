@@ -6,8 +6,9 @@ frozen_from_queue/hong2p.npz holds small inputs cut from real data (a model's sp
 Yang's KC recordings, ...) and every case's output, frozen from the queue's code
 (model_experiment_queue's test/frozen_step3/). The cases below call the moved functions
 with the queue's parameters: the 16-odor APL panel's order, its odor groups, odor labels
-abbreviated as the queue does ('2h @ -3' -> '2h'). Exact in the environment the outputs were
-frozen in, else to a relative 1e-9 (`frozen_outputs.check`).
+abbreviated as the queue does ('2h @ -3' -> '2h'). To a relative 1e-12 with the library versions the
+outputs were frozen with (another CPU differs in the last bits), else to a relative 1e-9
+(`frozen_outputs.check`).
 """
 from pathlib import Path
 
