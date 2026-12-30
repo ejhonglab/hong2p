@@ -41,10 +41,10 @@ def _thorsync_df(odor_onsets_s, n_volumes, *, first_frame_s=2.0, trigger_high_un
     })
 
 
-def _assign(monkeypatch, df, n_volumes):
+def _assign(monkeypatch, df, n_volumes, *, n_channels=1):
     xml = _layout_xml()
     monkeypatch.setattr(thor, 'load_thorimage_metadata',
-        lambda *args, **kwargs: (20.0, (8, 6), 3, 1, 1, None, xml)
+        lambda *args, **kwargs: (20.0, (8, 6), 3, n_channels, 1, None, xml)
     )
     monkeypatch.setattr(thor, 'get_thorimage_n_frames',
         lambda *args, **kwargs: n_volumes * N_PER_VOLUME
@@ -99,6 +99,35 @@ def test_scan_restarts_after_acquisition(monkeypatch):
 
     with pytest.warns(UserWarning, match='still high at end'):
         assert _assign(monkeypatch, df, n_volumes) == expected
+
+
+def test_trailing_frames(monkeypatch):
+    n_volumes = 60
+    onsets_s = [4.07, 8.07, 12.07]
+    df = _thorsync_df(onsets_s, n_volumes)
+    expected = _assign(monkeypatch, df, n_volumes)
+
+    # `_thorsync_df` has 2 trailing pulses already
+    end_s = 2.0 + (n_volumes * N_PER_VOLUME + 2) * FRAME_S
+    # Both channels are acquired in the same pulse.
+    for n_channels in (1, 2):
+        for n_trailing in range(2 * N_PER_VOLUME + 1):
+            curr = df.copy()
+            if n_trailing < 2:
+                curr.loc[curr[thor.time_col] >= end_s - (2 - n_trailing) * FRAME_S - 1e-6,
+                    'frame_out'
+                ] = False
+            else:
+                _add_pulses(curr, end_s, n_trailing - 2)
+
+            assert expected == _assign(monkeypatch, curr, n_volumes,
+                n_channels=n_channels
+            )
+
+        # Too few frames, and more trailing ones than we'd expect.
+        for wrong_n_volumes in (n_volumes + 1, n_volumes - 2):
+            with pytest.raises(AssertionError, match='frame_out pulses'):
+                _assign(monkeypatch, df, wrong_n_volumes, n_channels=n_channels)
 
 
 def test_only_trigger_never_ends(monkeypatch):

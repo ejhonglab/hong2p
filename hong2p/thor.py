@@ -1946,7 +1946,10 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
 
     # "Frame save groups" are either frames to be averaged to a single frame or
     # frames that together make up a volume (including any flyback frames!)
-    n_frames_per_save_group = n_averaged_frames * z_total * c
+    #
+    # Not multiplied by number of channels, as all are acquired in the same `frame_out`
+    # pulse.
+    n_frames_per_save_group = n_averaged_frames * z_total
 
     if _debug:
         print('n_blocks:', len(acq_onsets))
@@ -2029,11 +2032,25 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
                 )
                 print('n_trailing_unsaved_frames:', n_trailing_unsaved_frames)
 
+            # With only one block, we know how many of its frames ThorImage saved: the
+            # first ones.
+            if len(acq_onsets) == 1:
+                n_expected = n_frames * n_averaged_frames
+                n_trailing_unsaved_frames = curr_n_frame_out_pulses - n_expected
+                # (the most seen so far was 3 more than a volume)
+                max_unsaved = 2 * n_frames_per_save_group
+
+                assert 0 <= n_trailing_unsaved_frames <= max_unsaved, (
+                    f'{curr_n_frame_out_pulses} frame_out pulses (from the ThorSync '
+                    f'HDF5 data), but expected {n_expected} (from ThorImage XML), and '
+                    f'up to {max_unsaved} more that were not saved'
+                )
+
             # NOTE: hack to get number of frames to work out correctly
             # Seemed to solve all issues on data from 2021-03-07 and 2021-03-08
             # TODO TODO TODO test on more data! any cases this fails? and if so, how to
             # handle differently?
-            if n_trailing_unsaved_frames in (0, 1):
+            elif n_trailing_unsaved_frames in (0, 1):
                 n_trailing_unsaved_frames += n_frames_per_save_group
 
                 if _debug:
