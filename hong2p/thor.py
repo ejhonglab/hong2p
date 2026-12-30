@@ -1606,7 +1606,7 @@ def get_col_onset_indices(df, possible_col_names, threshold=None):
 # TODO how to type hint arbitrary length tuple (/iterable) of str (in a union)?
 def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
     checks: bool = True, threshold: Optional[float] = None,
-    drop_initial_offset: bool = False):
+    drop_initial_offset: bool = False, drop_final_onset: bool = False):
     """Returns arrays onsets, offsets with appropriate indices in `df`.
 
     Args:
@@ -1623,6 +1623,10 @@ def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
         drop_initial_offset (bool): if True, and the signal is already high at the start
             of `df`, drops the first offset (which has no corresponding onset), with a
             warning.
+
+        drop_final_onset (bool): if True, and the signal is still high at the end of
+            `df`, drops the last onset (which has no corresponding offset), with a
+            warning. Not dropped if it is the only onset.
 
     Raises OnsetOffsetNumMismatch if `checks=True` and the number of onsets and offsets
     differ.
@@ -1647,6 +1651,14 @@ def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
             'ignoring that initial period.'
         )
         offsets = offsets[1:]
+
+    if drop_final_onset and len(onsets) > 1 and len(offsets) > 0 and (
+        onsets[-1] > offsets[-1]):
+
+        warnings.warn(f'{col.name} was still high at end of ThorSync recording. '
+            'ignoring that final period.'
+        )
+        onsets = onsets[:-1]
 
     if checks:
         # TODO maybe just have threshold_crossings make these checks by default, w/ a
@@ -1693,6 +1705,22 @@ def find_last_true(x):
         raise ValueError('input must be of dtype bool')
 
     return len(x) - np.argmax(x[::-1]) - 1
+
+
+def _follows_gap(onset_times, rtol=1.5):
+    """Returns boolean array, True where time since previous onset is unusually long.
+
+    Args:
+        onset_times (np.array): increasing times of pulse onsets
+
+        rtol (float): intervals longer than this multiplied by the median interval are
+            considered gaps
+    """
+    if len(onset_times) < 2:
+        return np.zeros(len(onset_times), dtype=np.bool_)
+
+    intervals = np.diff(onset_times)
+    return np.insert(intervals > rtol * np.median(intervals), 0, False)
 
 
 # TODO add (fn specific?) cacheing util (decorator?) so that df can be generated
@@ -1762,14 +1790,15 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
     if acquisition_trigger_names is None:
         acquisition_trigger_names = _acquisition_trigger_names
 
-    # The trigger can still be high from before, when ThorSync starts recording. If that
-    # initial period did have frames ThorImage saved, the check of `len(frame_times)`
-    # against `n_frames` below should fail.
+    # The trigger can still be high from before, when ThorSync starts recording, or go
+    # high again before ThorSync stops. If either of those periods did have frames
+    # ThorImage saved, the check of `len(frame_times)` against `n_frames` below should
+    # fail.
     #
     # ~28% of time (kernprof on one test input)
     acq_onsets, acq_offsets = get_col_onset_offset_indices(df,
         acquisition_trigger_names, threshold=ANALOG_0_TO_5V_THRESHOLD,
-        drop_initial_offset=True
+        drop_initial_offset=True, drop_final_onset=True
     )
 
     if len(acq_onsets) == 0:
@@ -1968,6 +1997,25 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
                     curr_frame_out_onsets_mask, frame_out_onsets < next_on
                 )
 
+            # The scope can scan briefly again, some time after the trigger goes low.
+            # ThorImage does not save those frames.
+            curr_frame_out_indices = np.flatnonzero(curr_frame_out_onsets_mask)
+            curr_onsets = frame_out_onsets[curr_frame_out_indices]
+            after_gap = _follows_gap(df[time_col].values[curr_onsets])
+            restarts = np.flatnonzero(after_gap & (curr_onsets > off))
+            if len(restarts) > 0:
+                extra_indices = curr_frame_out_indices[restarts[0]:]
+                if warn:
+                    warnings.warn(f'ignoring {len(extra_indices)} frame_out pulses '
+                        'from scanning that restarted after acquisition trigger ended'
+                    )
+                curr_frame_out_onsets_mask[extra_indices] = False
+                after_gap = after_gap[:restarts[0]]
+
+            assert not after_gap.any(), ('irregular frame_out pulses during '
+                f'acquisition (gap before pulse(s) {np.flatnonzero(after_gap)})'
+            )
+
             curr_n_frame_out_pulses = curr_frame_out_onsets_mask.sum()
 
             n_completed_frame_save_groups, n_trailing_unsaved_frames = divmod(
@@ -2008,6 +2056,9 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
 
             assert curr_n_dropped == n_trailing_unsaved_frames, \
                 f'{curr_n_dropped} != {n_trailing_unsaved_frames}'
+
+            if len(restarts) > 0:
+                curr_not_saved_bool[extra_indices] = True
 
         if _debug:
             # TODO also print which index is not saved

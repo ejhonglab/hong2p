@@ -68,10 +68,63 @@ def test_trigger_high_at_start(monkeypatch):
     with pytest.warns(UserWarning, match='already high at start'):
         assert _assign(monkeypatch, df, n_volumes) == expected
 
-    # only an initial offset should be dropped
-    df.loc[df.index[-1], 'scope_pin'] = True
+
+def _add_pulses(df, first_s, n_pulses):
+    """Adds `frame_out` pulses to `df`, spaced as those `_thorsync_df` makes."""
+    t = df[thor.time_col] - first_s
+    df.loc[(t >= 0) & (t < n_pulses * FRAME_S) & ((t % FRAME_S) < 0.9 * FRAME_S),
+        'frame_out'
+    ] = True
+
+
+def test_scan_restarts_after_acquisition(monkeypatch):
+    n_volumes = 60
+    onsets_s = [4.07, 8.07, 12.07]
+    # acquisition ends 14.1s into this
+    df = _thorsync_df(onsets_s, n_volumes)
+    expected = _assign(monkeypatch, df, n_volumes)
+
+    # From less than a volume, to enough pulses to otherwise be counted as volumes.
+    for n_pulses in range(1, 3 * N_PER_VOLUME):
+        restarted = df.copy()
+        _add_pulses(restarted, 15.0, n_pulses)
+        with pytest.warns(UserWarning, match=f'ignoring {n_pulses} frame_out pulses'):
+            assert _assign(monkeypatch, restarted, n_volumes) == expected
+
+    # Trigger also goes high again, and stays high until the end.
+    df.loc[df[thor.time_col] > 14.9, 'scope_pin'] = True
+    _add_pulses(df, 15.0, 5)
     with pytest.raises(thor.OnsetOffsetNumMismatch):
-        _assign(monkeypatch, df, n_volumes)
+        thor.get_col_onset_offset_indices(df, 'scope_pin')
+
+    with pytest.warns(UserWarning, match='still high at end'):
+        assert _assign(monkeypatch, df, n_volumes) == expected
+
+
+def test_only_trigger_never_ends(monkeypatch):
+    df = _thorsync_df([4.07, 8.07, 12.07], 60)
+    df.loc[df[thor.time_col] > 3, 'scope_pin'] = True
+    with pytest.raises(thor.OnsetOffsetNumMismatch):
+        _assign(monkeypatch, df, 60)
+
+
+def test_missing_frames_not_ignored(monkeypatch):
+    """Extra pulses at the end must not make up for some missing before it."""
+    n_volumes = 60
+    df = _thorsync_df([4.07, 8.07, 12.07], n_volumes)
+
+    # Without checking for gaps, only the one missing pulse would leave enough others
+    # that the later volumes would each get a wrong frame, without an error.
+    for n_missing in (1, 2, N_PER_VOLUME):
+        for n_extra in (0, n_missing, 3 * N_PER_VOLUME):
+            curr = df.copy()
+            t = curr[thor.time_col]
+            curr.loc[(t >= 6 - 1e-6) & (t < 6 + n_missing * FRAME_S - 1e-6),
+                'frame_out'
+            ] = False
+            _add_pulses(curr, 15.0, n_extra)
+            with pytest.raises(AssertionError, match='irregular frame_out pulses'):
+                _assign(monkeypatch, curr, n_volumes)
 
 
 def test_all_frames_assigned(monkeypatch):
