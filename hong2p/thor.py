@@ -1605,7 +1605,8 @@ def get_col_onset_indices(df, possible_col_names, threshold=None):
 
 # TODO how to type hint arbitrary length tuple (/iterable) of str (in a union)?
 def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
-    checks: bool = True, threshold: Optional[float] = None):
+    checks: bool = True, threshold: Optional[float] = None,
+    drop_initial_offset: bool = False):
     """Returns arrays onsets, offsets with appropriate indices in `df`.
 
     Args:
@@ -1618,6 +1619,10 @@ def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
 
         threshold (float): passed to `threshold_crossings` under the same name. if
             column is of bool dtype, `DIGITAL_THRESHOLD` is used instead.
+
+        drop_initial_offset (bool): if True, and the signal is already high at the start
+            of `df`, drops the first offset (which has no corresponding onset), with a
+            warning.
 
     Raises OnsetOffsetNumMismatch if `checks=True` and the number of onsets and offsets
     differ.
@@ -1634,6 +1639,14 @@ def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
     # indicate if that might be the cause of the error, which i guess it
     # must...)
     onsets, offsets = threshold_crossings(col, threshold=threshold)
+
+    if drop_initial_offset and len(offsets) > 0 and (
+        len(onsets) == 0 or offsets[0] < onsets[0]):
+
+        warnings.warn(f'{col.name} was already high at start of ThorSync recording. '
+            'ignoring that initial period.'
+        )
+        offsets = offsets[1:]
 
     if checks:
         # TODO maybe just have threshold_crossings make these checks by default, w/ a
@@ -1749,9 +1762,14 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
     if acquisition_trigger_names is None:
         acquisition_trigger_names = _acquisition_trigger_names
 
+    # The trigger can still be high from before, when ThorSync starts recording. If that
+    # initial period did have frames ThorImage saved, the check of `len(frame_times)`
+    # against `n_frames` below should fail.
+    #
     # ~28% of time (kernprof on one test input)
     acq_onsets, acq_offsets = get_col_onset_offset_indices(df,
-        acquisition_trigger_names, threshold=ANALOG_0_TO_5V_THRESHOLD
+        acquisition_trigger_names, threshold=ANALOG_0_TO_5V_THRESHOLD,
+        drop_initial_offset=True
     )
 
     if len(acq_onsets) == 0:
@@ -2264,6 +2282,9 @@ def assign_frames_to_odor_presentations(thorsync_input, thorimage_dir,
         # assigned to each following odor presentation, within this block.
         first_frame_to_odor_s = curr_odor_onset_times[0] - start_s
         curr_start_times = curr_odor_onset_times - first_frame_to_odor_s
+        # Would otherwise sometimes be slightly after `start_s` (from floating point
+        # error), leaving the first frame unassigned.
+        curr_start_times[0] = start_s
 
         # Using this function because `curr_start_times` are generally not going to
         # actually exactly equal to any times in `curr_frame_times`. If tied, seems to
