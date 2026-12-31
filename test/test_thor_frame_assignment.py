@@ -296,3 +296,16 @@ def test_all_frames_assigned(monkeypatch):
         # time of each volume is the middle of its (non-flyback) frames
         volume_s = first_frame_s + VOLUME_S * np.arange(n_volumes) + 1.45 * FRAME_S
         assert [o for _, o, _ in frames] == list(np.searchsorted(volume_s, onsets_s))
+
+
+def test_4v_signals(monkeypatch):
+    """Signals from rigs where they only reach ~4V should be handled the same as 5V ones.
+    """
+    n_volumes = 60
+    df = _thorsync_df([4.07, 8.07, 12.07], n_volumes)
+    df['scope_pin'] = df.scope_pin * 5.0
+    expected = _assign(monkeypatch, df, n_volumes)
+
+    df[['scope_pin', 'olf_disp_pin']] *= 0.8
+    with pytest.warns(UserWarning, match='using threshold of 2.5V'):
+        assert _assign(monkeypatch, df, n_volumes) == expected

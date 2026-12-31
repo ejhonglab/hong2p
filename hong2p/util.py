@@ -2532,8 +2532,8 @@ def mb_team_gsheet(use_cache=False, natural_odors_only=False,
 
     # Assuming that if date changes, even if fly_nums keep going up, that was
     # intentional.
-    df.date = df.date.fillna(method='ffill')
-    df.fly_num = df.groupby('date')['fly_num'].apply(
+    df.date = df.date.ffill()
+    df.fly_num = df.groupby('date')['fly_num'].transform(
         lambda x: x.ffill().bfill()
     )
     # This will only apply to groups (dates) where there are ONLY missing
@@ -2541,7 +2541,11 @@ def mb_team_gsheet(use_cache=False, natural_odors_only=False,
     df.dropna(subset=['fly_num'], inplace=True)
     assert not df.date.isnull().any()
 
-    df['stimulus_data_file'] = df['stimulus_data_file'].fillna(method='ffill')
+    # Only filling within each (date, project), so values that are missing for all of one
+    # stay missing (and thus can be handled differently downstream).
+    # dropna=False so rows with missing project are only filled from others like that.
+    df['stimulus_data_file'] = df.groupby(['date', 'project'], dropna=False)[
+        'stimulus_data_file'].ffill()
 
     df.raw_data_discarded = df.raw_data_discarded.fillna(False)
     # TODO say when this happens?
@@ -4404,6 +4408,9 @@ def movie_blocks(tif, movie=None, allow_gsheet_to_restrict_blocks=True,
             return
 
         stimfile = recording['stimulus_data_file']
+        if pd.isnull(stimfile):
+            raise ValueError(f'no stimulus_data_file in Google Sheet for {tuple(keys)}')
+
         first_block = recording['first_block']
         last_block = recording['last_block']
         del recording

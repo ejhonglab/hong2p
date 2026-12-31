@@ -36,6 +36,8 @@ DIGITAL_THRESHOLD = 0.5
 # This change didn't fix handling of the 2022-10-07/1/megamat0_part2 data I was
 # expecting it to fix though...
 ANALOG_0_TO_5V_THRESHOLD = 4.5
+# used instead, for analog signals that never reach the threshold above
+LOW_ANALOG_THRESHOLD = 2.5
 
 
 class OnsetOffsetNumMismatch(Exception):
@@ -1512,7 +1514,8 @@ def threshold_crossings(signal, threshold=None, onsets=True, offsets=True):
     Args:
         signal (pd.Series): signal to threshold
 
-        threshold (float): defaults to `ANALOG_0_TO_5V_THRESHOLD`
+        threshold (float): defaults to `ANALOG_0_TO_5V_THRESHOLD`. if that, and signal
+            never reaches it, `LOW_ANALOG_THRESHOLD` is used (if signal reaches that).
 
         onsets (bool): whether to compute onsets. if False, None returned in their
             place.
@@ -1522,6 +1525,15 @@ def threshold_crossings(signal, threshold=None, onsets=True, offsets=True):
     """
     if threshold is None:
         threshold = ANALOG_0_TO_5V_THRESHOLD
+
+    if threshold == ANALOG_0_TO_5V_THRESHOLD:
+        # some rigs' signals only go up to ~4V (e.g. data in issue #3)
+        signal_max = signal.max()
+        if LOW_ANALOG_THRESHOLD < signal_max < threshold:
+            warnings.warn(f'{signal.name} never above {threshold}V (max: '
+                f'{signal_max:.2f}V). using threshold of {LOW_ANALOG_THRESHOLD}V instead.'
+            )
+            threshold = LOW_ANALOG_THRESHOLD
 
     # TODO could redefine in terms of np.diff
     # might be off by one?
