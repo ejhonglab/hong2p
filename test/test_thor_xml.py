@@ -59,6 +59,12 @@ def test_get_thorimage_dims():
     assert thor.get_thorimage_z_xml(_layout_xml(unnamed_zstage_first=True)) == 3
     assert thor.get_thorimage_zstep_um(_layout_xml(unnamed_zstage_first=True)) == 10
 
+    # Steps are not used when streaming without fast Z, but are for anatomical stacks.
+    xml = _layout_xml(fast_z=False)
+    assert thor.get_thorimage_dims(xml) == ((8, 6), 1, 1)
+    xml.find('Streaming').set('enable', '0')
+    assert thor.get_thorimage_dims(xml) == ((8, 6), 3, 1)
+
 
 def test_get_thorimage_n_flyback_xml():
     assert thor.get_thorimage_n_flyback_xml(_layout_xml()) == 1

@@ -223,6 +223,11 @@ def get_thorimage_z_xml(xml) -> int:
 
     Does NOT include any flyback frames there may be.
     """
+    # Without fast Z, streaming acquisition only records one plane. The ZStage steps are
+    # then just left over from some earlier configuration (e.g. for an anatomical stack).
+    if xml.find('Streaming').attrib['enable'] == '1' and not is_fast_z_enabled_xml(xml):
+        return 1
+
     zstage = _get_zstage(xml)
     z = int(zstage.attrib['steps'])
     assert z > 0
@@ -1823,7 +1828,7 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
 
     if first_real_block_onset_s is None:
         raise ValueError('no blocks longer than min_block_duration_s '
-            f'({min_block_duration_s}:.1f)'
+            f'({min_block_duration_s:.1f})'
         )
 
     if warn and first_real_block_idx != 0:
@@ -1926,9 +1931,8 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
 
     # An AssertionError, like the other failures below, as calling code handles those.
     assert z == 1 or n_flyback > 0, (f'ThorImage XML has {z} planes (ZStage steps), but '
-        'no flyback frames. If fast Z was off, the recording is probably of a single '
-        'plane, and the steps left over from an earlier setting. Can not tell which '
-        f'frames make up a volume, for {thorimage_dir}'
+        'no flyback frames. Only supports streaming acquisition, of either a single '
+        f'plane or volumes with flyback frames (fast Z), unlike {thorimage_dir}'
     )
 
     z_total = z + n_flyback

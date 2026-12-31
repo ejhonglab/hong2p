@@ -130,19 +130,43 @@ def test_trailing_frames(monkeypatch):
                 _assign(monkeypatch, df, wrong_n_volumes, n_channels=n_channels)
 
 
-def test_steps_without_fast_z(monkeypatch):
-    """Single plane recordings can still have ZStage steps, if fast Z was off."""
+def _set_thorimage_metadata(monkeypatch, xml, n_frames):
+    """Like in `_assign`, but with number of planes and flyback frames from `xml`."""
+    xy, z, c = thor.get_thorimage_dims(xml)
+    n_flyback = thor.get_thorimage_n_flyback_xml(xml)
+    monkeypatch.setattr(thor, 'load_thorimage_metadata',
+        lambda *args, **kwargs: (20.0, xy, z, c, n_flyback, None, xml)
+    )
+    monkeypatch.setattr(thor, 'get_thorimage_n_frames', lambda *args, **kwargs: n_frames)
+
+
+def test_averaged_single_plane(monkeypatch):
+    """Single plane recordings can still have ZStage steps, from an earlier stack."""
+    n_frames = 60
+    onsets_s = [4.07, 8.07, 12.07]
+    df = _thorsync_df(onsets_s, n_frames)
+    # Same number of pulses averaged for each frame as there would be in a volume.
+    xml = _layout_xml(fast_z=False, average_num=N_PER_VOLUME)
+    _set_thorimage_metadata(monkeypatch, xml, n_frames)
+
+    # middle of the averaged pulses
+    expected_s = 2.0 + VOLUME_S * np.arange(n_frames) + 1.95 * FRAME_S
+    assert np.allclose(thor.get_frame_times(df, None), expected_s, atol=2 * SAMPLE_S)
+
+    frames = thor.assign_frames_to_odor_presentations(df, None)
+    assert [o for _, o, _ in frames] == list(np.searchsorted(expected_s, onsets_s))
+
+
+def test_planes_without_flyback(monkeypatch):
     n_volumes = 60
     df = _thorsync_df([4.07, 8.07, 12.07], n_volumes)
+    # as in anatomical stacks
     xml = _layout_xml(fast_z=False)
-    monkeypatch.setattr(thor, 'load_thorimage_metadata',
-        lambda *args, **kwargs: (20.0, (8, 6), 3, 1, 0, None, xml)
-    )
+    xml.find('Streaming').set('enable', '0')
+
     # The first of these would otherwise have the right number of frames.
     for n_frames in (n_volumes * N_PER_VOLUME, 10):
-        monkeypatch.setattr(thor, 'get_thorimage_n_frames',
-            lambda *args, **kwargs: n_frames
-        )
+        _set_thorimage_metadata(monkeypatch, xml, n_frames)
         with pytest.raises(AssertionError, match='3 planes .* no flyback frames'):
             thor.assign_frames_to_odor_presentations(df, None)
 
