@@ -41,16 +41,17 @@ def _thorsync_df(odor_onsets_s, n_volumes, *, first_frame_s=2.0, trigger_high_un
     })
 
 
-def _assign(monkeypatch, df, n_volumes, *, n_channels=1):
+def _assign(monkeypatch, df, n_volumes, *, n_channels=1, **kwargs):
     xml = _layout_xml()
     monkeypatch.setattr(thor, 'load_thorimage_metadata',
         lambda *args, **kwargs: (20.0, (8, 6), 3, n_channels, 1, None, xml)
     )
+    monkeypatch.setattr(thor, 'get_thorimage_xmlroot', lambda *args: xml)
     monkeypatch.setattr(thor, 'get_thorimage_n_frames',
         lambda *args, **kwargs: n_volumes * N_PER_VOLUME
     )
     return [tuple(int(i) for i in x)
-        for x in thor.assign_frames_to_odor_presentations(df, None)
+        for x in thor.assign_frames_to_odor_presentations(df, None, **kwargs)
     ]
 
 
@@ -157,6 +158,36 @@ def test_averaged_single_plane(monkeypatch):
     assert [o for _, o, _ in frames] == list(np.searchsorted(expected_s, onsets_s))
 
 
+def test_averaged_extra_frame(monkeypatch):
+    """ThorImage sometimes saves one more frame, for blocks with certain pulse numbers."""
+    n = 60
+    # Trigger ends during a last incomplete frame. The 1st block has one pulse more than
+    # a multiple of the number averaged, and the 2nd two more.
+    first = _thorsync_df([4.07, 8.07, 12.07], n)
+    second = first.copy()
+    last_pulse_s = 2.0 + (n * N_PER_VOLUME + 1) * FRAME_S - 1e-6
+    first.loc[first[thor.time_col] >= last_pulse_s, 'frame_out'] = False
+    first.loc[first[thor.time_col] >= last_pulse_s - 1.5 * FRAME_S, 'scope_pin'] = False
+    df = _concat_blocks(first, second)
+
+    xml = _layout_xml(fast_z=False, average_num=N_PER_VOLUME)
+
+    _set_thorimage_metadata(monkeypatch, xml, 2 * n - 1)
+    without = thor.get_frame_times(df, None)
+    assert np.sum(without < last_pulse_s) == n - 1
+
+    _set_thorimage_metadata(monkeypatch, xml, 2 * n)
+    with pytest.warns(UserWarning, match='1 more frame'):
+        with_extra = thor.get_frame_times(df, None)
+    assert np.sum(with_extra < last_pulse_s) == n
+    assert np.array_equal(np.delete(with_extra, n - 1), without)
+
+    # Not known to happen for more than one frame per block.
+    _set_thorimage_metadata(monkeypatch, xml, 2 * n + 1)
+    with pytest.raises(AssertionError, match='Unclear which frames of 2 block'):
+        thor.get_frame_times(df, None)
+
+
 def test_planes_without_flyback(monkeypatch):
     n_volumes = 60
     df = _thorsync_df([4.07, 8.07, 12.07], n_volumes)
@@ -171,11 +202,63 @@ def test_planes_without_flyback(monkeypatch):
             thor.assign_frames_to_odor_presentations(df, None)
 
 
-def test_only_trigger_never_ends(monkeypatch):
-    df = _thorsync_df([4.07, 8.07, 12.07], 60)
+def test_trigger_never_ends(monkeypatch):
+    n_volumes = 60
+    df = _thorsync_df([4.07, 8.07, 12.07], n_volumes)
+    expected = _assign(monkeypatch, df, n_volumes)
+
+    # ThorSync stopped while trigger was still high, but after all frames.
     df.loc[df[thor.time_col] > 3, 'scope_pin'] = True
-    with pytest.raises(thor.OnsetOffsetNumMismatch):
-        _assign(monkeypatch, df, 60)
+    with pytest.warns(UserWarning, match='using that final period'):
+        assert _assign(monkeypatch, df, n_volumes) == expected
+
+
+def test_thorsync_stopped_early(monkeypatch):
+    n_volumes = 60
+    df = _thorsync_df([4.07, 8.07, 12.07], n_volumes)
+    # 160 whole pulses, and with the last time point either in or between pulses
+    for end_s in (10.02, 9.998):
+        curr = df[df[thor.time_col] < end_s].reset_index(drop=True)
+        with pytest.warns(UserWarning, match='still high at end'):
+            with pytest.raises(AssertionError, match='stopped before.* 160 .*last 80 '):
+                _assign(monkeypatch, curr, n_volumes)
+
+
+def _concat_blocks(*dfs):
+    """Returns ThorSync data of `dfs` one after another (each a block)."""
+    dfs = [x.copy() for x in dfs]
+    for prev, curr in zip(dfs, dfs[1:]):
+        curr[thor.time_col] += prev[thor.time_col].iloc[-1] + SAMPLE_S
+    return pd.concat(dfs, ignore_index=True)
+
+
+def test_last_block_stopped_early(monkeypatch):
+    onsets_s = [4.07, 8.07]
+    first = _thorsync_df(onsets_s, 60)
+    expected = _assign(monkeypatch, first, 60)
+
+    # 30 volumes, without any pulses after them, or after trigger
+    last = _thorsync_df([4.07], 60)
+    stop_s = 2.0 + 30 * VOLUME_S - 1e-6
+    last.loc[last[thor.time_col] >= stop_s, ['frame_out', 'scope_pin']] = False
+
+    last_frames = [tuple(60 + i for i in x) for x in _assign(monkeypatch, last, 30)]
+    assert last_frames[-1][-1] == 89
+
+    df = _concat_blocks(first, last)
+    assert _assign(monkeypatch, df, 90) == expected + last_frames
+
+    # Frames (e.g. from a trigger much shorter than `min_block_duration_s`) without any
+    # odor can not be assigned to a trial, but still have times.
+    short = _thorsync_df([], 5)
+    with pytest.warns(UserWarning, match='shorter than min_block_duration_s'):
+        with pytest.raises(AssertionError, match='no odor'):
+            _assign(monkeypatch, _concat_blocks(first, short), 65)
+
+    with pytest.warns(UserWarning, match='no odor'):
+        assert _assign(monkeypatch, _concat_blocks(first, short), 65,
+            check_all_frames_assigned=False
+        ) == expected
 
 
 def test_missing_frames_not_ignored(monkeypatch):

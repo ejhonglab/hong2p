@@ -1611,7 +1611,7 @@ def get_col_onset_indices(df, possible_col_names, threshold=None):
 # TODO how to type hint arbitrary length tuple (/iterable) of str (in a union)?
 def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
     checks: bool = True, threshold: Optional[float] = None,
-    drop_initial_offset: bool = False, drop_final_onset: bool = False):
+    drop_initial_offset: bool = False):
     """Returns arrays onsets, offsets with appropriate indices in `df`.
 
     Args:
@@ -1628,10 +1628,6 @@ def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
         drop_initial_offset (bool): if True, and the signal is already high at the start
             of `df`, drops the first offset (which has no corresponding onset), with a
             warning.
-
-        drop_final_onset (bool): if True, and the signal is still high at the end of
-            `df`, drops the last onset (which has no corresponding offset), with a
-            warning. Not dropped if it is the only onset.
 
     Raises OnsetOffsetNumMismatch if `checks=True` and the number of onsets and offsets
     differ.
@@ -1656,14 +1652,6 @@ def get_col_onset_offset_indices(df: pd.DataFrame, possible_col_names,
             'ignoring that initial period.'
         )
         offsets = offsets[1:]
-
-    if drop_final_onset and len(onsets) > 1 and len(offsets) > 0 and (
-        onsets[-1] > offsets[-1]):
-
-        warnings.warn(f'{col.name} was still high at end of ThorSync recording. '
-            'ignoring that final period.'
-        )
-        onsets = onsets[:-1]
 
     if checks:
         # TODO maybe just have threshold_crossings make these checks by default, w/ a
@@ -1728,6 +1716,54 @@ def _follows_gap(onset_times, rtol=1.5):
     return np.insert(intervals > rtol * np.median(intervals), 0, False)
 
 
+def _get_frame_out_onsets_offsets(df: pd.DataFrame):
+    """Returns arrays of onset and offset indices in `df`, of its `frame_out` pulses.
+
+    Leaves out any pulse ThorSync only recorded the start of.
+    """
+    onsets, offsets = get_col_onset_offset_indices(df, 'frame_out',
+        checks=False, threshold=DIGITAL_THRESHOLD
+    )
+    if len(onsets) == len(offsets) + 1 and (
+        len(offsets) == 0 or onsets[-1] > offsets[-1]):
+
+        onsets = onsets[:-1]
+
+    if len(onsets) != len(offsets):
+        raise OnsetOffsetNumMismatch(f'frame_out: {len(onsets)} != {len(offsets)}')
+
+    assert np.all(onsets < offsets), 'at least one offset before onset'
+    return onsets, offsets
+
+
+def _handle_trigger_high_at_end(df: pd.DataFrame, thorimage_dir, acq_onsets,
+    acq_offsets, warn: bool = True):
+    """Returns `acq_[onsets|offsets]` of equal length, if last onset had no offset.
+
+    ThorSync can stop before the trigger ends, whether or not ThorImage had saved all of
+    its frames by then. The trigger can also go high again after the recording. The last
+    period is only kept (until the end of `df`) if the frames before it are not enough.
+    """
+    xml = get_thorimage_xmlroot(thorimage_dir)
+    n_expected = (
+        get_thorimage_n_frames(xml) * get_thorimage_n_averaged_frames_xml(xml)
+    )
+    frame_out_onsets, _ = _get_frame_out_onsets_offsets(df)
+    n_before = ((frame_out_onsets > acq_onsets[0]) &
+        (frame_out_onsets < acq_onsets[-1])
+    ).sum()
+
+    keep = n_before < n_expected
+    if warn:
+        warnings.warn('acquisition trigger was still high at end of ThorSync '
+            f'recording. {"using" if keep else "ignoring"} that final period.'
+        )
+    if keep:
+        return acq_onsets, np.append(acq_offsets, len(df) - 1)
+
+    return acq_onsets[:-1], acq_offsets
+
+
 # TODO add (fn specific?) cacheing util (decorator?) so that df can be generated
 # automatically w/ thorsync dir input here / in assign_frames*, but so the df
 # loaded in the background can be shared across these calls?
@@ -1749,8 +1785,8 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
         min_block_duration_s (float): (default=3.0) minimum time (in seconds) between
             onset and offset of acquisition trigger. Shorter blocks that precede all
             acceptable-length blocks will simply be disregarding, with a warning.
-            Shorter blocks following any acceptable-length blocks will currently trigger
-            an error.
+            Shorter blocks following any acceptable-length blocks are kept, also with a
+            warning.
 
         acquisition_trigger_names (None | iterable of str): possible names of column in
             `df` with acquisition trigger. defaults to `('scope_pin',)`.
@@ -1795,16 +1831,24 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
     if acquisition_trigger_names is None:
         acquisition_trigger_names = _acquisition_trigger_names
 
-    # The trigger can still be high from before, when ThorSync starts recording, or go
-    # high again before ThorSync stops. If either of those periods did have frames
-    # ThorImage saved, the check of `len(frame_times)` against `n_frames` below should
-    # fail.
+    # The trigger can still be high from before, when ThorSync starts recording. If that
+    # period did have frames ThorImage saved, the check of `len(frame_times)` against
+    # `n_frames` below should fail.
     #
     # ~28% of time (kernprof on one test input)
     acq_onsets, acq_offsets = get_col_onset_offset_indices(df,
-        acquisition_trigger_names, threshold=ANALOG_0_TO_5V_THRESHOLD,
-        drop_initial_offset=True, drop_final_onset=True
+        acquisition_trigger_names, checks=False, threshold=ANALOG_0_TO_5V_THRESHOLD,
+        drop_initial_offset=True
     )
+    if len(acq_onsets) == len(acq_offsets) + 1:
+        acq_onsets, acq_offsets = _handle_trigger_high_at_end(df, thorimage_dir,
+            acq_onsets, acq_offsets, warn=warn
+        )
+
+    if len(acq_onsets) != len(acq_offsets):
+        raise OnsetOffsetNumMismatch(f'{len(acq_onsets)} != {len(acq_offsets)}')
+
+    assert np.all(acq_onsets < acq_offsets), 'at least one offset before onset'
 
     if len(acq_onsets) == 0:
         raise ValueError('no recording periods found in ThorSync data')
@@ -1821,9 +1865,11 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
                 first_real_block_onset_s = on
                 first_real_block_idx = block_idx
         else:
-            if first_real_block_onset_s is not None:
-                raise ValueError('block shorter than min_block_duration_s '
-                    f'({min_block_duration_s}:.1f) after first acceptable-length block'
+            # ThorImage also saves the frames of these (e.g. if stopped early). If it
+            # did not, number of frames will be wrong below.
+            if warn and first_real_block_onset_s is not None:
+                warnings.warn(f'block with index {block_idx} is shorter than '
+                    f'min_block_duration_s ({min_block_duration_s:.1f})'
                 )
 
     if first_real_block_onset_s is None:
@@ -1871,9 +1917,7 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
     # TODO refactor 'frame_out' and other hardcoded col name strings to top w/ variable
     # (user renameable) ones
     # ~24% of time (kernprof on one test input)
-    frame_out_onsets, frame_out_offsets = get_col_onset_offset_indices(df,
-        'frame_out', threshold=DIGITAL_THRESHOLD
-    )
+    frame_out_onsets, frame_out_offsets = _get_frame_out_onsets_offsets(df)
 
     if _debug:
         # TODO delete if not useful
@@ -1947,6 +1991,19 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
 
     n_averaged_frames = get_thorimage_n_averaged_frames_xml(xml)
 
+    n_expected = n_frames * n_averaged_frames
+    n_missing = n_expected - n_orig_frame_out_pulses
+    # If still scanning when ThorSync stopped. Any other reasons for missing pulses should
+    # trigger one of the errors below.
+    if n_missing > 0 and n_orig_frame_out_pulses > 0 and (
+        df[time_col].iloc[-1] - df[time_col].values[frame_out_offsets[-1]] < 1):
+
+        raise AssertionError('ThorSync was stopped before ThorImage: '
+            f'{n_orig_frame_out_pulses} frame_out pulses, but ThorImage saved '
+            f'{n_expected} frames (before any averaging). last {n_missing} '
+            f'({n_missing / n_expected:.1%}) have no times, for {thorimage_dir}'
+        )
+
     # TODO fix wrt yangs data
     '''
     if n_averaged_frames > 1:
@@ -1973,6 +2030,9 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
             )
 
     not_saved_bool = None
+    # indices of pulses that would be one more averaged frame, for blocks where ThorImage
+    # only saves it sometimes
+    maybe_saved_indices = []
     on = acq_onsets[0]
 
     for off, next_on in zip_longest(acq_offsets, acq_onsets[1:]):
@@ -2046,7 +2106,6 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
             # With only one block, we know how many of its frames ThorImage saved: the
             # first ones.
             if len(acq_onsets) == 1:
-                n_expected = n_frames * n_averaged_frames
                 n_trailing_unsaved_frames = curr_n_frame_out_pulses - n_expected
                 # (the most seen so far was 3 more than a volume)
                 max_unsaved = 2 * n_frames_per_save_group
@@ -2061,7 +2120,19 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
             # Seemed to solve all issues on data from 2021-03-07 and 2021-03-08
             # TODO TODO TODO test on more data! any cases this fails? and if so, how to
             # handle differently?
+            elif not (curr_onsets > off).any():
+                # Scanning stopped first (e.g. recording was stopped early), rather than
+                # continuing for a few frames after the trigger. All complete groups of
+                # frames are saved in this case.
+                pass
+
             elif n_trailing_unsaved_frames in (0, 1):
+                if n_trailing_unsaved_frames == 1 and n_averaged_frames > 1:
+                    curr_indices = np.flatnonzero(curr_frame_out_onsets_mask)
+                    maybe_saved_indices.append(
+                        curr_indices[-(n_frames_per_save_group + 1):-1]
+                    )
+
                 n_trailing_unsaved_frames += n_frames_per_save_group
 
                 if _debug:
@@ -2103,6 +2174,17 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
             not_saved_bool = curr_not_saved_bool
         else:
             not_saved_bool = np.logical_or(not_saved_bool, curr_not_saved_bool)
+
+    n_short = n_expected - (~ not_saved_bool).sum()
+    if n_short > 0 and n_short == sum(len(x) for x in maybe_saved_indices):
+        # On the recordings this was seen in, the blocks also start one frame later in the
+        # movie from this point on (from differences between consecutive images).
+        if warn:
+            warnings.warn(f'ThorImage saved {len(maybe_saved_indices)} more frame(s) than '
+                'usual. assuming they are at the end of the block(s) with one '
+                'frame_out pulse more than a multiple of the number averaged'
+            )
+        not_saved_bool[np.concatenate(maybe_saved_indices)] = False
 
     not_saved_indices = np.flatnonzero(not_saved_bool)
     frame_out_onsets = np.delete(frame_out_onsets, not_saved_indices)
@@ -2148,7 +2230,8 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
 
     assert len(frame_times) == n_frames, (f'{len(frame_times)} (how many the code '
         f'thinks there were, from the ThorSync HDF5 data) != {n_frames} (from '
-        'ThorImage XML)'
+        f'ThorImage XML). Unclear which frames of {len(acq_onsets)} block(s) ThorImage '
+        f'saved, for {thorimage_dir}'
     )
 
     if z > 1:
@@ -2346,7 +2429,7 @@ def assign_frames_to_odor_presentations(thorsync_input, thorimage_dir,
     end_frames = []
     curr_index_offset = 0
 
-    for start, end in block_ranges:
+    for block_idx, (start, end) in enumerate(block_ranges):
         start_s = frame_times[start]
         end_s = frame_times[end]
 
@@ -2355,6 +2438,19 @@ def assign_frames_to_odor_presentations(thorsync_input, thorimage_dir,
         curr_odor_onset_times = odor_onset_times[np.logical_and(
             start_s <= odor_onset_times, odor_onset_times <= end_s
         )]
+
+        if len(curr_odor_onset_times) == 0:
+            err_msg = (f'no odor during block with index {block_idx} (frames {start} to '
+                f'{end}), so its frames can not be assigned to a trial'
+            )
+            if check_all_frames_assigned:
+                raise AssertionError(f'{thorimage_dir}: {err_msg}. pass '
+                    'check_all_frames_assigned=False to skip them'
+                )
+
+            warnings.warn(err_msg)
+            curr_index_offset += len(curr_frame_times)
+            continue
 
         # Assuming we can use the amount of time continuously recording before the first
         # odor onset as the duration before each odor presentation that should be
