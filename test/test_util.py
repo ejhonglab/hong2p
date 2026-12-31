@@ -133,14 +133,18 @@ def test_const_ranges():
 def test_write_tiff(tmp_path):
     import tifffile
 
-    movie = np.arange(2 * 4 * 5, dtype='<u2').reshape(2, 4, 5)
-    tiff_path = tmp_path / 'movie.tif'
-    util.write_tiff(tiff_path, movie)
+    # single plane, and volumetric
+    for shape, axes in (((2, 4, 5), 'TYX'), ((2, 3, 4, 5), 'TZYX')):
+        movie = np.arange(np.prod(shape), dtype='<u2').reshape(shape)
+        tiff_path = tmp_path / f'{axes}_movie'
+        util.write_tiff(tiff_path, movie)
 
-    with tifffile.TiffFile(tiff_path) as tiff:
-        # little-endian input should be converted to big-endian (for MATLAB imread_big)
-        assert tiff.byteorder == '>'
-        assert np.array_equal(tiff.asarray(), movie)
+        with tifffile.TiffFile(tiff_path) as tiff:
+            # little-endian input should be converted to big-endian (for MATLAB
+            # imread_big)
+            assert tiff.byteorder == '>'
+            assert tiff.series[0].axes == axes
+            assert np.array_equal(tiff.asarray(), movie)
 
 
 def test_load_stimfile(tmp_path, monkeypatch):
