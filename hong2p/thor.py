@@ -1044,7 +1044,7 @@ def read_movie(thorimage_dir: Pathlike, discard_flyback: bool = True,
 
     # TODO TODO TODO just delete the data that needed special casing here unless it
     # actually seems like it might be useful -> delete the special casing in the code
-    if z > 0:
+    if z > 1:
         # TODO TODO some way to set pockel power to zero during flyback frames?
         # not sure why that data is even wasting space in the file...
         # TODO possible to skip reading the flyback frames? maybe it wouldn't

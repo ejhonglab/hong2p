@@ -1,7 +1,8 @@
 
 from datetime import datetime, timedelta
-from xml.etree.ElementTree import Element, SubElement
+from xml.etree.ElementTree import Element, ElementTree, SubElement
 
+import numpy as np
 import pytest
 
 from hong2p import thor
@@ -82,3 +83,29 @@ def test_get_thorimage_fps_xml():
     assert thor.get_thorimage_fps_xml(_layout_xml(average_num=2),
         before_averaging=True
     ) == 30
+
+
+def test_read_movie(tmp_path):
+    """Single plane movies have no Z dimension, even if XML has leftover ZStage steps."""
+    # 2 volumes, of 3 planes and 1 flyback frame each, with fast Z
+    n_frames = 8
+    for fast_z in (True, False):
+        for n_channels in (1, 2):
+            xml = _layout_xml(fast_z=fast_z, enable_b=(n_channels == 2))
+            xml.find('Streaming').set('frames', str(n_frames))
+
+            thorimage_dir = tmp_path / '2020-01-01' / '1' / f'{fast_z}_{n_channels}'
+            thorimage_dir.mkdir(parents=True)
+            ElementTree(xml).write(thorimage_dir / 'Experiment.xml')
+
+            data = np.arange(n_frames * n_channels * 6 * 8, dtype='<u2').reshape(
+                (n_frames, n_channels, 6, 8)
+            )
+            data.tofile(thorimage_dir / 'Image_0001_0001.raw')
+
+            expected = data[:, 0]
+            if fast_z:
+                expected = expected.reshape((2, 4, 6, 8))[:, :3]
+
+            movie = thor.read_movie(thorimage_dir, discard_channel_b=True)
+            assert np.array_equal(movie, expected)
