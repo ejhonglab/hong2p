@@ -2444,8 +2444,9 @@ def assign_frames_to_odor_presentations(thorsync_input, thorimage_dir,
                 f'{end}), so its frames can not be assigned to a trial'
             )
             if check_all_frames_assigned:
-                raise AssertionError(f'{thorimage_dir}: {err_msg}. pass '
-                    'check_all_frames_assigned=False to skip them'
+                raise AssertionError(f'{thorimage_dir}: {err_msg}. to skip '
+                    'them, pass check_all_frames_assigned=False to '
+                    'hong2p.thor.assign_frames_to_odor_presentations'
                 )
 
             warnings.warn(err_msg)

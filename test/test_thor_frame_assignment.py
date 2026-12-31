@@ -252,7 +252,7 @@ def test_last_block_stopped_early(monkeypatch):
     # odor can not be assigned to a trial, but still have times.
     short = _thorsync_df([], 5)
     with pytest.warns(UserWarning, match='shorter than min_block_duration_s'):
-        with pytest.raises(AssertionError, match='no odor'):
+        with pytest.raises(AssertionError, match='no odor.* to skip them, pass '):
             _assign(monkeypatch, _concat_blocks(first, short), 65)
 
     with pytest.warns(UserWarning, match='no odor'):

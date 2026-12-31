@@ -155,11 +155,6 @@ details.
 
 Tests require the `dev` extra (`pip install -e .[dev]`, as above).
 
-To just run tests not marked as "slow":
-```
-pytest -m "not slow"
-```
-
 To run all tests:
 ```
 pytest
