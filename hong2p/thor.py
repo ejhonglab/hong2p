@@ -642,8 +642,8 @@ def parse_thorimage_notes(xml, *, debug: bool = False) -> dict:
     'power:' prefix) is parsed to 'power_mw' and 'power_note'. If there is a 'fly' key,
     'n_days_old', 'driver', and 'indicator' are also parsed from its value.
 
-    It is assumed there will be a single line with the YAML path from `olf`, and this
-    line is not included in output (should be handled separately, via
+    It is assumed there will be at most one YAML path (from `olf`), and this is not
+    included in output (should be handled separately, via
     `util.stimulus_yaml_from_thorimage`, and would only add noise in dealing with what
     remains here).
     """
@@ -694,16 +694,20 @@ def parse_thorimage_notes(xml, *, debug: bool = False) -> dict:
         if len(parts) == 0:
             continue
 
+        # missing space after key (e.g. 'odors:6/7')
+        m = re.match(r'([^\W\d]\w*:)(\S.*)', line)
+        if m:
+            parts = [m[1]] + m[2].split()
+
         p0 = parts[0]
         # seems this should be behavior of <str>.strip() no matter the amount of
         # whitespace
         assert p0 == p0.strip()
 
         if not p0.endswith(':'):
-            # TODO may need to make parseing more complex (or just use a regex that
-            # allows whitespace between key and ':' or something?), if this fails
-            assert ':' not in line
-
+            # NOTE: there can still be ':' later in line (e.g. 'extra diag odors: 11/30'
+            # or '2nd fly b/c for 1st: <...>'), but it's not clear those are keys, so
+            # treating them like any other prose
             power_dict = _match_power(line)
             if power_dict:
                 # TODO refactor to share?
@@ -744,9 +748,8 @@ def parse_thorimage_notes(xml, *, debug: bool = False) -> dict:
 
     data['prose'] = '\n'.join(non_dict_lines)
 
-    # TODO or maybe <= 1 (if some recordings don't have this path, which should be true
-    # for anatomical recording)
-    assert n_yaml_parts == 1
+    # some recordings (e.g. anatomical) do not have this path
+    assert n_yaml_parts <= 1
 
     # not guaranteed. should ffill from previous recordings on same fly.
     assert n_power_lines <= 1

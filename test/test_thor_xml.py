@@ -119,7 +119,7 @@ def _notes_xml(notes: str) -> Element:
 
 
 def test_parse_thorimage_notes():
-    """Tests blank lines, and text on the same line as the YAML path, are supported.
+    """Tests blank lines, text on the same line as the YAML path, and more.
     """
     expected = {'odors': '10/5 (old)', 'foil': '"AL bigger"',
         'prose': 'first line\nlast'
@@ -134,9 +134,11 @@ def test_parse_thorimage_notes():
         ):
         assert thor.parse_thorimage_notes(_notes_xml(notes)) == expected
 
-    # should still be exactly one YAML path
-    with pytest.raises(AssertionError):
-        thor.parse_thorimage_notes(_notes_xml('no path'))
+    # no YAML path, no space after key, and ':' not after first word
+    assert thor.parse_thorimage_notes(_notes_xml(
+        'odors:6/7\r\nextra diag odors: 11/30'
+    )) == {'odors': '6/7', 'prose': 'extra diag odors: 11/30'}
 
+    # there should still not be more than one YAML path
     with pytest.raises(AssertionError):
         thor.parse_thorimage_notes(_notes_xml('a.yaml b.yaml'))
