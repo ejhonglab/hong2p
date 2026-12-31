@@ -220,7 +220,7 @@ def test_thorsync_stopped_early(monkeypatch):
     for end_s in (10.02, 9.998):
         curr = df[df[thor.time_col] < end_s].reset_index(drop=True)
         with pytest.warns(UserWarning, match='still high at end'):
-            with pytest.raises(AssertionError, match='stopped before.* 160 .*last 80 '):
+            with pytest.raises(AssertionError, match='still acquiring .* 160 .*last 80 '):
                 _assign(monkeypatch, curr, n_volumes)
 
 

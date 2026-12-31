@@ -1995,14 +1995,17 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
 
     n_expected = n_frames * n_averaged_frames
     n_missing = n_expected - n_orig_frame_out_pulses
-    # If still scanning when ThorSync stopped. Any other reasons for missing pulses should
-    # trigger one of the errors below.
+    # If still acquiring when ThorSync stopped (e.g. at the end of a duration set in
+    # ThorSync). It is fine to stop ThorSync first, once all frames are acquired. Any other
+    # reasons for missing pulses should trigger one of the errors below.
     if n_missing > 0 and n_orig_frame_out_pulses > 0 and (
         df[time_col].iloc[-1] - df[time_col].values[frame_out_offsets[-1]] < 1):
 
-        raise AssertionError('ThorSync was stopped before ThorImage: '
-            f'{n_orig_frame_out_pulses} frame_out pulses, but ThorImage saved '
-            f'{n_expected} frames (before any averaging). last {n_missing} '
+        raise AssertionError('ThorSync stopped while ThorImage was still acquiring '
+            f'frames (after {df[time_col].iloc[-1] - df[time_col].iloc[0]:.1f}s. was a '
+            f'duration set in ThorSync?): {n_orig_frame_out_pulses} frame_out pulses, '
+            f'but ThorImage saved {n_expected} frames (before any averaging). last '
+            f'{n_missing} '
             f'({n_missing / n_expected:.1%}) have no times, for {thorimage_dir}'
         )
 
