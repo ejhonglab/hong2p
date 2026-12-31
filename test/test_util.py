@@ -185,3 +185,35 @@ def test_equals_nested():
 
     with pytest.raises(ValueError):
         util.equals([[arr]], [[arr.copy()]])
+
+
+def test_data_root_env_vars(tmp_path, monkeypatch):
+    """Tests which directory is used, for each combination of the environment variables.
+    """
+    old_nas = tmp_path / 'nas'
+    tensor = tmp_path / 'tensor'
+    local = tmp_path / 'local'
+    for d in (old_nas / 'mb_team', tensor / 'Tom/2p_data', tensor / 'MB_other', local):
+        d.mkdir(parents=True)
+
+    def data_root(**env):
+        # set_data_root / data_root cache
+        monkeypatch.setattr(util, '_data_root', None)
+        for var in (util.DATA_ROOT_ENV_VAR, util.NAS_PREFIX_ENV_VAR):
+            monkeypatch.delenv(var, raising=False)
+        for var, path in env.items():
+            monkeypatch.setenv(var, str(path))
+        return util.data_root()
+
+    assert data_root(HONG_NAS=old_nas) == old_nas / 'mb_team'
+    assert data_root(HONG_NAS=tensor) == tensor / 'Tom/2p_data'
+
+    # HONG_NAS should not change anything if HONG2P_DATA is set
+    assert data_root(HONG2P_DATA=local) == local
+    assert data_root(HONG2P_DATA=local, HONG_NAS=tensor) == local
+
+    for env in (dict(), dict(HONG_NAS=local),
+        dict(HONG2P_DATA=tmp_path / 'missing', HONG_NAS=tensor)):
+
+        with pytest.raises(IOError):
+            data_root(**env)

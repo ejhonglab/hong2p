@@ -148,8 +148,11 @@ NAS_PREFIX_ENV_VAR = 'HONG_NAS'
 
 # If NAS_PREFIX_ENV_VAR is selected (i.e. DATA_ROOT_ENV_VAR is not defined), this is
 # used to find a path on the NAS that would be suiteable as a value for
-# DATA_ROOT_ENV_VAR (it's where I put my data on the NAS).
-NAS_PATH_TO_HONG2P_DATA = 'mb_team'
+# DATA_ROOT_ENV_VAR (it's where I put my data on the NAS). First that exists is used.
+#
+# 'mb_team' is on the old NAS share, and 'Tom/2p_data' on tensor (mounted at /local/tensor
+# on hal, and /mnt/tensor on atlas).
+NAS_PATHS_TO_HONG2P_DATA = ('mb_team', 'Tom/2p_data')
 
 # Sets optional faster-storage directory that is checked first (currently just in
 # `raw_fly_dir`).
@@ -225,7 +228,8 @@ def data_root(verbose: bool = False) -> Path:
 
     If not set via `set_data_root`, determined from (in order of priority):
     - `$HONG2P_DATA` (`DATA_ROOT_ENV_VAR`)
-    - `$HONG_NAS/mb_team` (`NAS_PREFIX_ENV_VAR` + `NAS_PATH_TO_HONG2P_DATA`)
+    - `$HONG_NAS/mb_team`, or `$HONG_NAS/Tom/2p_data` if that does not exist
+      (`NAS_PREFIX_ENV_VAR` + `NAS_PATHS_TO_HONG2P_DATA`)
 
     Result is cached for future calls.
 
@@ -252,7 +256,8 @@ def data_root(verbose: bool = False) -> Path:
 
         elif NAS_PREFIX_ENV_VAR in os.environ:
             nas_prefix = os.environ[NAS_PREFIX_ENV_VAR]
-            root = Path(nas_prefix) / NAS_PATH_TO_HONG2P_DATA
+            roots = [Path(nas_prefix) / x for x in NAS_PATHS_TO_HONG2P_DATA]
+            root = next((x for x in roots if x.is_dir()), roots[0])
             source = NAS_PREFIX_ENV_VAR
 
             # TODO set flag if we are using NAS and only raise IOPerformanceWarning if
