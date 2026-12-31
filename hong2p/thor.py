@@ -1924,6 +1924,13 @@ def get_frame_times(df: pd.DataFrame, thorimage_dir, time_ref='mid',
     # number of frames AFTER any frame averaging.
     n_frames = get_thorimage_n_frames(xml)
 
+    # An AssertionError, like the other failures below, as calling code handles those.
+    assert z == 1 or n_flyback > 0, (f'ThorImage XML has {z} planes (ZStage steps), but '
+        'no flyback frames. If fast Z was off, the recording is probably of a single '
+        'plane, and the steps left over from an earlier setting. Can not tell which '
+        f'frames make up a volume, for {thorimage_dir}'
+    )
+
     z_total = z + n_flyback
 
     # TODO delete after figuring out what should really be used

@@ -130,6 +130,23 @@ def test_trailing_frames(monkeypatch):
                 _assign(monkeypatch, df, wrong_n_volumes, n_channels=n_channels)
 
 
+def test_steps_without_fast_z(monkeypatch):
+    """Single plane recordings can still have ZStage steps, if fast Z was off."""
+    n_volumes = 60
+    df = _thorsync_df([4.07, 8.07, 12.07], n_volumes)
+    xml = _layout_xml(fast_z=False)
+    monkeypatch.setattr(thor, 'load_thorimage_metadata',
+        lambda *args, **kwargs: (20.0, (8, 6), 3, 1, 0, None, xml)
+    )
+    # The first of these would otherwise have the right number of frames.
+    for n_frames in (n_volumes * N_PER_VOLUME, 10):
+        monkeypatch.setattr(thor, 'get_thorimage_n_frames',
+            lambda *args, **kwargs: n_frames
+        )
+        with pytest.raises(AssertionError, match='3 planes .* no flyback frames'):
+            thor.assign_frames_to_odor_presentations(df, None)
+
+
 def test_only_trigger_never_ends(monkeypatch):
     df = _thorsync_df([4.07, 8.07, 12.07], 60)
     df.loc[df[thor.time_col] > 3, 'scope_pin'] = True
