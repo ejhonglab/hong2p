@@ -615,7 +615,8 @@ def to_parquet(data: DataFrameOrSeries, path: Path, *, check: bool = True) -> No
     data.to_parquet(path)
 
     if check:
-        d2 = read_parquet(path)
+        # (otherwise, one-column DataFrames would be read as Series)
+        d2 = read_parquet(path, squeeze=isinstance(orig, pd.Series))
         try:
             assert d2.equals(orig)
         # TODO TODO was i doing this was just b/c of need for isclose in index? why can
@@ -1151,11 +1152,12 @@ def _check_output_would_not_change(path: Path, save_fn: Callable,
         def temp_with_suffix(suffix):
             return with_suffix(temp_file_path, suffix)
 
-        if plot_fmt != 'png':
-            # don't think i need to worry about these two if plot_fmt == 'png'
+        # (not using plot_fmt, as savefig can be called with a different fmt)
+        fmt = path.suffix[1:]
+        if fmt != 'png':
+            # don't think i need to worry about these two if fmt == 'png'
             to_delete.extend([
-                temp_with_suffix(f'_{plot_fmt}.png'),
-                with_suffix(path, f'_{plot_fmt}.png')
+                temp_with_suffix(f'_{fmt}.png'), with_suffix(path, f'_{fmt}.png')
             ])
 
         if unchanged is None:

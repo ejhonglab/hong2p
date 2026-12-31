@@ -109,3 +109,34 @@ def test_read_movie(tmp_path):
 
             movie = thor.read_movie(thorimage_dir, discard_channel_b=True)
             assert np.array_equal(movie, expected)
+
+
+def _notes_xml(notes: str) -> Element:
+    xml = Element('ThorImageExperiment')
+    SubElement(xml, 'Date', date='11/19/2022 21:50:16', uTime='1668923416')
+    SubElement(xml, 'ExperimentNotes', text=notes)
+    return xml
+
+
+def test_parse_thorimage_notes():
+    """Tests blank lines, and text on the same line as the YAML path, are supported.
+    """
+    expected = {'odors': '10/5 (old)', 'foil': '"AL bigger"',
+        'prose': 'first line\nlast'
+    }
+
+    for notes in (
+            'first line\r\nfoil: "AL bigger"\r\n1_stimuli/1_stimuli_0.yaml\r\n'
+            'odors: 10/5 (old)\r\nlast',
+            # blank lines, and a missing newline after YAML path
+            'first line\r\nfoil: "AL bigger"\r\n\r\n  \r\n'
+            '1_stimuli.yaml odors: 10/5 (old)\r\nlast\r\n'
+        ):
+        assert thor.parse_thorimage_notes(_notes_xml(notes)) == expected
+
+    # should still be exactly one YAML path
+    with pytest.raises(AssertionError):
+        thor.parse_thorimage_notes(_notes_xml('no path'))
+
+    with pytest.raises(AssertionError):
+        thor.parse_thorimage_notes(_notes_xml('a.yaml b.yaml'))

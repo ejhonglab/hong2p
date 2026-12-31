@@ -737,7 +737,17 @@ def rois2best_planes_only(rois: xr.DataArray, roi_quality: pd.Series,
     # by default)
     # TODO should i also include roi_z? would want to also do / use in s2p case for
     # consistency... also, how to modify this call to accomplish that?
-    rois = rois.assign_coords(roi=rois.roi_name)
+    #
+    # Newer xarray does not let assign_coords replace a MultiIndex (the existing one would
+    # be kept, with a FutureWarning), so dropping it (and its levels) first.
+    roi_names = rois.roi_name.values
+    roi_index = rois.indexes.get('roi')
+    if isinstance(roi_index, pd.MultiIndex):
+        # in old xarray (e.g. w/ python 3.8), levels are not separate coordinates
+        to_drop = [x for x in ['roi'] + list(roi_index.names) if x in set(rois.coords)]
+        rois = rois.drop_vars(to_drop)
+
+    rois = rois.assign_coords(roi=('roi', roi_names))
 
     # TODO TODO if i can figure out how to keep multiple levels for the roi dimension,
     # do that rather than return multiple things

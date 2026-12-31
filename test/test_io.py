@@ -575,12 +575,9 @@ def test_parquet_roundtrip(tmp_path, example_df):
         out.to_parquet(seq_first_col, tmp_path / 'bad.parquet')
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason='to_parquet round-trip '
-    'check (check=True, the default) fails for one-column DataFrames, which '
-    'read_parquet squeezes to a Series (ejhonglab/al_analysis issue #7)'
-)
 def test_parquet_one_column_check(tmp_path):
     out.to_parquet(pd.DataFrame({'y': [1.0, 2.0]}), tmp_path / 'x.parquet')
+    out.to_parquet(pd.DataFrame({'y': [1.0]}), tmp_path / 'one_row.parquet')
 
 
 def test_pickle_roundtrip(tmp_path, example_df):
@@ -676,11 +673,6 @@ def test_savefig_check_unchanged(tmp_path, check_unchanged, monkeypatch):
     assert os.path.getmtime(path) != mtime
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='with -c, the '
-    'comparison cleanup assumes figures are in plot_fmt, so a savefig(..., fmt=<other>) '
-    'over an existing figure fails looking for temp files of the wrong format '
-    '(ejhonglab/al_analysis issue #8)'
-)
 def test_savefig_check_unchanged_other_fmt(tmp_path, check_unchanged, monkeypatch):
     monkeypatch.setattr(out, 'plot_fmt', 'pdf')
     out.savefig(_fig(), tmp_path, 'fig', fmt='png')

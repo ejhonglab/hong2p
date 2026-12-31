@@ -673,22 +673,24 @@ def parse_thorimage_notes(xml, *, debug: bool = False) -> dict:
     non_dict_lines = []
     n_yaml_parts = 0
     n_power_lines = 0
-    # stimulus_yaml_from_thorimage uses .split() instead of .splitlines(), so just want
-    # to check that I never actually had any experiments where a line has a YAML path
-    # AND any other non-whitespace chars. would be simpler to just use .splitlines() in
-    # both places, if checks below never fail.
     for line in notes.splitlines():
         line = line.strip()
 
-        if line.endswith('.yaml'):
-            n_yaml_parts += 1
-            # should be the single line containing yaml_path (the path parsed by
-            # hong2p.util.stimulus_yaml_from_thorimage)
-            continue
-
         parts = line.split()
-        # see comment above if this ever fails
-        assert not any(p.strip().endswith('.yaml') for p in parts)
+
+        # should be the single line containing yaml_path (the path parsed by
+        # hong2p.util.stimulus_yaml_from_thorimage)
+        non_yaml_parts = [p for p in parts if not p.endswith('.yaml')]
+        n_yaml_parts += len(parts) - len(non_yaml_parts)
+        if len(non_yaml_parts) < len(parts):
+            # there can be other text on the same line, if a newline was missed after
+            # pasting the path (e.g. 2022-11-19/3/glomeruli_diagnostics_redo)
+            parts = non_yaml_parts
+            line = ' '.join(parts)
+
+        # blank line, or only had YAML path
+        if len(parts) == 0:
+            continue
 
         p0 = parts[0]
         # seems this should be behavior of <str>.strip() no matter the amount of
